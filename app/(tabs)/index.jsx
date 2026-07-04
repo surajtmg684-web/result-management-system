@@ -295,11 +295,12 @@ const resultSubjects = useMemo(
       return;
     }
 
+    const allSubjects = getResultSubjectsForClass(classLevel);
     const subjectMarks = {};
     let total = 0;
     let totalFullMarks = 0;
 
-    for (const subject of subjects) {
+    for (const subject of allSubjects) {
       const currentMarks = marks[subject.key] ?? { theory: "", practical: "" };
       const theoryValue = subject.theoryMarks > 0 ? currentMarks.theory : "0";
       const practicalValue = subject.practicalMarks > 0 ? currentMarks.practical : "0";
@@ -333,7 +334,7 @@ const resultSubjects = useMemo(
 
     const averageMark = (total / totalFullMarks) * 100;
     const grade = getGradeFromAverage(averageMark);
-    const subjectGrades = getSubjectGrades(subjectMarks, subjects);
+    const subjectGrades = getSubjectGrades(subjectMarks, allSubjects);
 
     const student = {
       id: Date.now().toString(),
@@ -344,7 +345,7 @@ const resultSubjects = useMemo(
       examYear: Number(trimmedYear),
       classLevel,
       subjectGroup,
-      subjects,
+      subjects: allSubjects,
       marks: subjectMarks,
       subjectGrades,
       total,
@@ -357,7 +358,7 @@ const resultSubjects = useMemo(
     setSchool("");
     setSymbolNo("");
     setExamYear(String(new Date().getFullYear()));
-    setMarks(createEmptyMarks(subjects));
+    setMarks(createEmptyMarks(getResultSubjectsForClass(classLevel)));
   };
 
   const deleteStudent = (id) => {
@@ -445,11 +446,10 @@ const resultSubjects = useMemo(
     const query = search.trim().toLowerCase();
     return students.filter((s) => {
       const matchesClass = Number(s.classLevel) === Number(classLevel);
-      const matchesGroup = (s.subjectGroup || "compulsory") === subjectGroup;
       const matchesName = !query || s.name.toLowerCase().includes(query);
-      return matchesClass && matchesGroup && matchesName;
+      return matchesClass && matchesName;
     });
-  }, [students, search, classLevel, subjectGroup]);
+  }, [students, search, classLevel]);
 
   const sortedStudents = useMemo(
     () =>
@@ -752,7 +752,7 @@ const resultSubjects = useMemo(
                     <Text style={[styles.th, styles.colRank]}>#</Text>
                     <Text style={[styles.th, styles.colName]}>Student</Text>
                     <Text style={[styles.th, styles.colClass]}>Class</Text>
-                    {subjects.map(({ key, short }) => (
+                    {resultSubjects.map(({ key, short }) => (
                       <Text key={key} style={[styles.th, styles.colMark]}>
                         {short}
                       </Text>
@@ -798,13 +798,11 @@ const resultSubjects = useMemo(
                       <Text style={[styles.td, styles.colClass, isDarkMode && { color: "#e2e8f0" }]}>
                         {item.classLevel}
                       </Text>
-                      {subjects.map(({ key }) => {
+                      {resultSubjects.map(({ key, fullMarks }) => {
                         const subjectGrade =
                           item.subjectGrades?.[key] ??
                           getGradeFromMark(
-                            ((item.marks[key]?.total ?? 0) /
-                              (subjects.find((s) => s.key === key)?.fullMarks ?? 100)) *
-                              100,
+                            ((item.marks[key]?.total ?? 0) / (fullMarks || 100)) * 100,
                           );
                         return (
                           <View key={key} style={[styles.colMark, styles.tdCenter]}>

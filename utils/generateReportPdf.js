@@ -2,13 +2,9 @@ import * as Print from "expo-print";
 import * as Sharing from "expo-sharing";
 import { Platform } from "react-native";
 import { getDivisionResult, getGradeFromMark, getGradeInfo } from "../constants/grading";
-import { SUBJECTS } from "../constants/subjects";
 
 const PAGE_WIDTH = 595;
 const PAGE_HEIGHT = 842;
-const FULL_MARK = 100;
-const PASS_MARK = 32;
-const FULL_TOTAL = SUBJECTS.length * FULL_MARK;
 
 function escapeHtml(text) {
   return String(text)
@@ -36,6 +32,10 @@ function buildWatermarkHtml() {
   return Array.from({ length: 40 }, () => text).join("");
 }
 
+function getPassMark(fullMarks) {
+  return Math.ceil(fullMarks * 0.32);
+}
+
 function buildMarksheetHtml(student, roll) {
   const name = escapeHtml(student.name);
   const dob = escapeHtml(student.dob || "—");
@@ -49,24 +49,29 @@ function buildMarksheetHtml(student, roll) {
   const gradeText = escapeHtml(`${student.grade} (${gradeInfo.label})`);
   const resultText = escapeHtml(getDivisionResult(student.grade));
 
-  const subjectRows = SUBJECTS.map((sub, index) => {
+  const subjects = student.subjects || [];
+  const totalFullMarks = student.totalFullMarks || subjects.reduce((s, sub) => s + sub.fullMarks, 0);
+
+  const subjectRows = subjects.map((sub, index) => {
     const mark = student.marks[sub.key];
     const theory = mark?.theory ?? 0;
-const practical = mark?.practical ?? 0;
-const total = mark?.total ?? (theory + practical);
+    const practical = mark?.practical ?? 0;
+    const total = mark?.total ?? (theory + practical);
+    const fullMarks = sub.fullMarks || 100;
+    const passMark = getPassMark(fullMarks);
     const label = sub.slcLabel || sub.label.toUpperCase();
-   const subjectGrade =
-  student.subjectGrades?.[sub.key] ??
-  getGradeFromMark((total / FULL_MARK) * 100);
+    const subjectGrade =
+      student.subjectGrades?.[sub.key] ??
+      getGradeFromMark((total / fullMarks) * 100);
     return `
       <tr>
         <td class="c">${padSerial(index + 1)}.</td>
         <td class="l">${label}</td>
-        <td class="c">${FULL_MARK}</td>
-        <td class="c">${PASS_MARK}</td>
-        <td class="c">${theory}</td>
-<td class="c">${practical}</td>
-<td class="c"><b>${total}</b></td>
+        <td class="c">${fullMarks}</td>
+        <td class="c">${passMark}</td>
+        <td class="c">${sub.theoryMarks > 0 ? theory : "—"}</td>
+        <td class="c">${sub.practicalMarks > 0 ? practical : "—"}</td>
+        <td class="c"><b>${total}</b></td>
         <td class="c">—</td>
         <td class="c"><b>${subjectGrade}</b></td>
       </tr>`;
@@ -222,10 +227,10 @@ html, body {
 
     <div class="info">
       THE MARKS SECURED BY <u>${name}</u><br/>
-      DATE OF BIRTH <u>(${dob})</u><br/>
+      DATE OF BIRTH <u>(${dob})</u>&nbsp;&nbsp;&nbsp;CLASS <u>${student.classLevel || "—"}</u><br/>
       ROLL <u>${rollNo}</u>&nbsp;&nbsp;&nbsp;SYMBOL NO. <u>${symbolNo}</u><br/>
       OF <u>${school}</u><br/>
-      IN THE ANNUAL SLC EXAMINATION OF <u>(${examYear} AD)</u> ARE GIVEN BELOW:
+      IN THE ANNUAL EXAMINATION OF <u>(${examYear} AD)</u> ARE GIVEN BELOW:
     </div>
 
     <table class="marks">
@@ -252,11 +257,11 @@ html, body {
       <tr>
         <td width="175" valign="top">
           <table class="division">
-            <tr><th>FULL MARKS</th><td>${FULL_TOTAL}</td></tr>
-            <tr><th>1ST DIV WITH DISTN</th><td>${Math.round(FULL_TOTAL * 0.8)}</td></tr>
-            <tr><th>1ST DIV</th><td>${Math.round(FULL_TOTAL * 0.6)}</td></tr>
-            <tr><th>2ND DIV</th><td>${Math.round(FULL_TOTAL * 0.45)}</td></tr>
-            <tr><th>3RD DIV</th><td>${Math.round(FULL_TOTAL * 0.32)}</td></tr>
+            <tr><th>FULL MARKS</th><td>${totalFullMarks}</td></tr>
+            <tr><th>1ST DIV WITH DISTN</th><td>${Math.round(totalFullMarks * 0.8)}</td></tr>
+            <tr><th>1ST DIV</th><td>${Math.round(totalFullMarks * 0.6)}</td></tr>
+            <tr><th>2ND DIV</th><td>${Math.round(totalFullMarks * 0.45)}</td></tr>
+            <tr><th>3RD DIV</th><td>${Math.round(totalFullMarks * 0.32)}</td></tr>
           </table>
         </td>
         <td class="result">
