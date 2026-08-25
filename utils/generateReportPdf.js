@@ -17,10 +17,6 @@ function escapeHtml(text) {
     .replace(/"/g, "&quot;");
 }
 
-function padSerial(num) {
-  return String(num).padStart(2, "0");
-}
-
 function formatIssueDate(date) {
   const day = date.getDate();
   const month = date
@@ -44,12 +40,21 @@ function getGradeFromPercentage(pct) {
 function buildMarksheetHtml(student, roll) {
   const name = escapeHtml(student.name);
   const dob = escapeHtml(student.dob || "—");
-  const school = escapeHtml(student.school || "SARASWATI NIKETAN SECONDARY SCHOOL");
+  const schoolName =
+    (student.school && String(student.school).trim()) ||
+    "Saraswati Niketan Secondary School";
+  const school = escapeHtml(schoolName);
   const symbolNo = escapeHtml(student.symbolNo || "—");
   const examYear = student.examYear || new Date().getFullYear();
   const issueDate = formatIssueDate(new Date());
-  const rollNo = roll != null ? padSerial(roll) : (student.rollNo ? padSerial(student.rollNo) : "—");
-  const classLevel = student.classLevel || "IX";
+  const rawRoll =
+    student.rollNo != null && String(student.rollNo).trim() !== ""
+      ? String(student.rollNo).trim()
+      : roll != null
+        ? String(roll)
+        : "";
+  const rollNo = rawRoll ? escapeHtml(rawRoll) : "—";
+  const classLevel = student.classLevel || "—";
 
   const subjects = student.subjects || [];
   let subjectRows = "";
@@ -138,8 +143,8 @@ html, body {
 }
 .header-table { width: 100%; border-collapse: collapse; margin-bottom: 6px; }
 .header-table td { vertical-align: middle; }
-.school-name { font-size: 13px; font-weight: bold; text-align: center; text-transform: uppercase; }
-.school-address { font-size: 9.5px; text-align: center; font-weight: bold; }
+.school-name { font-size: 14px; font-weight: bold; text-align: center; text-transform: uppercase; line-height: 1.25; }
+.school-address { font-size: 9.5px; text-align: center; font-weight: bold; margin-top: 2px; }
 .grade-title { font-size: 10.5px; text-align: center; font-weight: bold; margin-top: 2px; }
 .sheet-title { font-size: 12px; text-align: center; font-weight: bold; margin-top: 4px; letter-spacing: 1px; }
 .logo-img { width: 55px; height: 55px; object-fit: contain; }
@@ -186,7 +191,8 @@ html, body {
 
       <div class="info">
         THE GRADE(S) SECURED BY <u>${name}</u><br/>
-        DATE OF BIRTH <u>${dob}</u>&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;ROLL NO. <u>${rollNo}</u>&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;SYMBOL NO. <u>${symbolNo}</u><br/>
+        DATE OF BIRTH <u>${dob}</u>&nbsp;&nbsp;&nbsp;ROLL NO. <u>${rollNo}</u>&nbsp;&nbsp;&nbsp;SYMBOL NO. <u>${symbolNo}</u><br/>
+        OF <u>${school}</u><br/>
         IN THE ANNUAL EXAMINATION OF YEAR <u>${examYear}</u> ARE GIVEN BELOW:
       </div>
 

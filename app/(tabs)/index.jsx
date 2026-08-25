@@ -3,6 +3,7 @@ import { useEffect, useMemo, useState } from "react";
 import {
   ActivityIndicator,
   Alert,
+  Platform,
   SafeAreaView,
   ScrollView,
   StyleSheet,
@@ -10,30 +11,36 @@ import {
   TextInput,
   TouchableOpacity,
   View,
-  useColorScheme,
 } from "react-native";
-import {
-  GRADE_SCALE,
-  getGradeFromAverage,
-  getGradeFromMark,
-} from "../../constants/grading";
+import { calculateSubjectGrade, getGradeFromGPA } from "../../constants/grading";
 import {
   generateAndShareStudentPdf,
   isWebPdfPrint,
 } from "../../utils/generateReportPdf";
 
+const DEFAULT_SCHOOL = "Saraswati Niketan Secondary School";
+const STORAGE_KEY = "student-result-manager:saved-results";
+const CLASSES = Array.from({ length: 12 }, (_, index) => index + 1);
+const SYMBOL_NUMBER_CLASSES = [8, 10, 12];
+
 function makeSubject(key, label, short, theoryMarks, practicalMarks) {
-  const fullMarks = theoryMarks + practicalMarks;
-  return { key, label, short, fullMarks, theoryMarks, practicalMarks };
+  return {
+    key,
+    label,
+    short,
+    fullMarks: theoryMarks + practicalMarks,
+    theoryMarks,
+    practicalMarks,
+  };
 }
 
 function primarySubjects() {
   return [
-    makeSubject("nepali", "Nepali", "NEP", 0, 100),
-    makeSubject("english", "English", "ENG", 0, 100),
-    makeSubject("math", "Mathematics", "MATH", 0, 100),
-    makeSubject("hamro_serofero", "Hamro Serofero", "HS", 0, 100),
-    makeSubject("local", "Local Subject / Mother Tongue", "LOC", 0, 100),
+    makeSubject("nepali", "Nepali", "NEP", 50, 50),
+    makeSubject("english", "English", "ENG", 50, 50),
+    makeSubject("math", "Mathematics", "MATH", 50, 50),
+    makeSubject("hamro_serofero", "Hamro Serofero", "HS", 50, 50),
+    makeSubject("local", "Local Subject / Mother Tongue", "LOC", 50, 50),
   ];
 }
 
@@ -55,9 +62,9 @@ const COMPULSORY_SUBJECTS_BY_CLASS = {
   3: primarySubjects(),
   4: basicSubjects(),
   5: basicSubjects(),
-  6: basicSubjects("Local Subject / Mother Tongue / Technical Subject"),
-  7: basicSubjects("Local Subject / Mother Tongue / Technical Subject"),
-  8: basicSubjects("Local Subject / Mother Tongue / Technical Subject"),
+  6: basicSubjects("Local Subject / Technical Subject"),
+  7: basicSubjects("Local Subject / Technical Subject"),
+  8: basicSubjects("Local Subject / Technical Subject"),
   9: [
     makeSubject("nepali", "Nepali", "NEP", 75, 25),
     makeSubject("opt_math", "Optional Mathematics", "OPT", 75, 25),
@@ -115,21 +122,10 @@ const COMPUTER_ENGINEERING_SUBJECTS_BY_CLASS = {
   ],
 };
 
-const CLASSES = Array.from({ length: 12 }, (_, index) => index + 1);
-const SYMBOL_NUMBER_CLASSES = [8, 10, 12];
-const STORAGE_KEY = "student-result-manager:saved-results";
-
-function getSubjectsForClass(classLevel, subjectGroup) {
-  if (subjectGroup === "computer" && COMPUTER_ENGINEERING_SUBJECTS_BY_CLASS[classLevel]) {
-    return COMPUTER_ENGINEERING_SUBJECTS_BY_CLASS[classLevel];
-  }
-  return COMPULSORY_SUBJECTS_BY_CLASS[classLevel] ?? [];
-}
-
 function getResultSubjectsForClass(classLevel) {
-  const compulsorySubjects = COMPULSORY_SUBJECTS_BY_CLASS[classLevel] ?? [];
-  const engineeringSubjects = COMPUTER_ENGINEERING_SUBJECTS_BY_CLASS[classLevel] ?? [];
-  return [...compulsorySubjects, ...engineeringSubjects];
+  const compulsory = COMPULSORY_SUBJECTS_BY_CLASS[classLevel] ?? [];
+  const engineering = COMPUTER_ENGINEERING_SUBJECTS_BY_CLASS[classLevel] ?? [];
+  return [...compulsory, ...engineering];
 }
 
 function createEmptyMarks(subjects) {
@@ -139,48 +135,43 @@ function createEmptyMarks(subjects) {
   }, {});
 }
 
-function getObtainedMark(markSet) {
-  return Number(markSet?.theory || 0) + Number(markSet?.practical || 0);
-}
-
-function getSubjectGrades(subjectMarks, subjects) {
-  return subjects.reduce((acc, subject) => {
-    const obtained = getObtainedMark(subjectMarks[subject.key]);
-    const percentage = (obtained / subject.fullMarks) * 100;
-    acc[subject.key] = getGradeFromMark(percentage);
-    return acc;
-  }, {});
-}
-
-export default function App() {
+export default function ResultsScreen() {
+  const [themeMode, setThemeMode] = useState("light");
   const [name, setName] = useState("");
   const [dob, setDob] = useState("");
-  const [school, setSchool] = useState("");
+  const [school, setSchool] = useState(DEFAULT_SCHOOL);
+  const [rollNo, setRollNo] = useState("");
   const [symbolNo, setSymbolNo] = useState("");
   const [examYear, setExamYear] = useState(String(new Date().getFullYear()));
   const [classLevel, setClassLevel] = useState(9);
   const [subjectGroup, setSubjectGroup] = useState("compulsory");
-
-  const visibleSubjects = useMemo(
-    () => getSubjectsForClass(classLevel, subjectGroup),
-    [classLevel, subjectGroup]
-  );
-  const subjects = visibleSubjects;
-  const resultSubjects = useMemo(
-    () => getResultSubjectsForClass(classLevel),
-    [classLevel]
-  );
-
   const [marks, setMarks] = useState(() =>
-    createEmptyMarks(getSubjectsForClass(9, "compulsory"))
+    createEmptyMarks(getResultSubjectsForClass(9))
   );
   const [students, setStudents] = useState([]);
   const [search, setSearch] = useState("");
   const [exportingId, setExportingId] = useState(null);
   const [isLoadingSaved, setIsLoadingSaved] = useState(true);
 
-  const colorScheme = useColorScheme();
-  const isDarkMode = colorScheme === "dark";
+  const hasEngineeringSubjects = Boolean(
+    COMPUTER_ENGINEERING_SUBJECTS_BY_CLASS[classLevel]
+  );
+  const compulsorySubjects = useMemo(
+    () => COMPULSORY_SUBJECTS_BY_CLASS[classLevel] ?? [],
+    [classLevel]
+  );
+  const engineeringSubjects = useMemo(
+    () => COMPUTER_ENGINEERING_SUBJECTS_BY_CLASS[classLevel] ?? [],
+    [classLevel]
+  );
+  const visibleSubjects = useMemo(
+    () =>
+      subjectGroup === "computer" && hasEngineeringSubjects
+        ? engineeringSubjects
+        : compulsorySubjects,
+    [subjectGroup, hasEngineeringSubjects, engineeringSubjects, compulsorySubjects]
+  );
+
   const needsSymbolNumber = SYMBOL_NUMBER_CLASSES.includes(classLevel);
 
   useEffect(() => {
@@ -189,9 +180,7 @@ export default function App() {
         const saved = await AsyncStorage.getItem(STORAGE_KEY);
         if (saved) {
           const parsed = JSON.parse(saved);
-          if (Array.isArray(parsed)) {
-            setStudents(parsed);
-          }
+          if (Array.isArray(parsed)) setStudents(parsed);
         }
       } catch {
         Alert.alert("Load Failed", "Saved results could not be loaded.");
@@ -199,7 +188,6 @@ export default function App() {
         setIsLoadingSaved(false);
       }
     };
-
     loadSavedResults();
   }, []);
 
@@ -208,7 +196,7 @@ export default function App() {
     try {
       await AsyncStorage.setItem(STORAGE_KEY, JSON.stringify(nextStudents));
     } catch {
-      Alert.alert("Save Failed", "Result was added, but could not be saved permanently.");
+      Alert.alert("Save Failed", "Result could not be saved permanently.");
     }
   };
 
@@ -222,18 +210,18 @@ export default function App() {
   const handleClassChange = (nextClassLevel) => {
     setClassLevel(nextClassLevel);
     setSubjectGroup("compulsory");
-    if (!SYMBOL_NUMBER_CLASSES.includes(nextClassLevel)) {
-      setSymbolNo("");
-    }
-    setMarks(createEmptyMarks(getSubjectsForClass(nextClassLevel, "compulsory")));
+    if (!SYMBOL_NUMBER_CLASSES.includes(nextClassLevel)) setSymbolNo("");
+    setMarks(createEmptyMarks(getResultSubjectsForClass(nextClassLevel)));
   };
 
   const handleSubjectGroupChange = (nextSubjectGroup) => {
-    if (nextSubjectGroup === "computer" && !COMPUTER_ENGINEERING_SUBJECTS_BY_CLASS[classLevel]) {
+    if (
+      nextSubjectGroup === "computer" &&
+      !COMPUTER_ENGINEERING_SUBJECTS_BY_CLASS[classLevel]
+    ) {
       return;
     }
     setSubjectGroup(nextSubjectGroup);
-    setMarks(createEmptyMarks(getSubjectsForClass(classLevel, nextSubjectGroup)));
   };
 
   const validateMarks = (value, maxMark, subject, part) => {
@@ -245,23 +233,32 @@ export default function App() {
     return null;
   };
 
+  const updateMark = (subjectKey, part, rawValue) => {
+    const cleaned = rawValue.replace(/[^0-9.]/g, "");
+    setMarks((prev) => ({
+      ...prev,
+      [subjectKey]: {
+        theory: prev[subjectKey]?.theory ?? "",
+        practical: prev[subjectKey]?.practical ?? "",
+        [part]: cleaned,
+      },
+    }));
+  };
+
   const addStudent = () => {
     const trimmedName = name.trim();
     const trimmedDob = dob.trim();
-    const trimmedSchool = school.trim();
+    const trimmedSchool = school.trim() || DEFAULT_SCHOOL;
+    const trimmedRoll = rollNo.trim();
     const trimmedSymbol = symbolNo.trim();
     const trimmedYear = examYear.trim();
 
-    if (!trimmedName) {
-      Alert.alert("Missing Name", "Please enter the student's name.");
+    if (!trimmedName || !trimmedDob || !trimmedSchool) {
+      Alert.alert("Missing Details", "Please fill in name, DOB, and school.");
       return;
     }
-    if (!trimmedDob) {
-      Alert.alert("Missing DOB", "Please enter date of birth (e.g. 28-Aug-1993).");
-      return;
-    }
-    if (!trimmedSchool) {
-      Alert.alert("Missing School", "Please enter the school name.");
+    if (!trimmedRoll) {
+      Alert.alert("Missing Roll No.", "Please enter the roll number.");
       return;
     }
     if (needsSymbolNumber && !trimmedSymbol) {
@@ -273,17 +270,28 @@ export default function App() {
       return;
     }
 
+    const allSubjects = getResultSubjectsForClass(classLevel);
     const subjectMarks = {};
-    let total = 0;
+    const subjectGrades = {};
+    let totalPoints = 0;
+    let totalSubjectsCount = 0;
+    let totalObtainedMarks = 0;
     let totalFullMarks = 0;
+    let hasNG = false;
 
-    for (const subject of visibleSubjects) {
+    for (const subject of allSubjects) {
       const currentMarks = marks[subject.key] ?? { theory: "", practical: "" };
       const theoryValue = subject.theoryMarks > 0 ? currentMarks.theory : "0";
-      const practicalValue = subject.practicalMarks > 0 ? currentMarks.practical : "0";
+      const practicalValue =
+        subject.practicalMarks > 0 ? currentMarks.practical : "0";
 
       if (subject.theoryMarks > 0) {
-        const error = validateMarks(theoryValue, subject.theoryMarks, subject.label, "theory");
+        const error = validateMarks(
+          theoryValue,
+          subject.theoryMarks,
+          subject.label,
+          "theory"
+        );
         if (error) {
           Alert.alert("Invalid Marks", error);
           return;
@@ -294,7 +302,7 @@ export default function App() {
           practicalValue,
           subject.practicalMarks,
           subject.label,
-          "practical/internal",
+          "practical"
         );
         if (error) {
           Alert.alert("Invalid Marks", error);
@@ -304,60 +312,94 @@ export default function App() {
 
       const theory = Number(theoryValue);
       const practical = Number(practicalValue);
-      subjectMarks[subject.key] = { theory, practical, total: theory + practical };
-      total += theory + practical;
+      const { grade, point } = calculateSubjectGrade(
+        theory,
+        subject.theoryMarks,
+        practical,
+        subject.practicalMarks
+      );
+
+      if (grade === "NG") hasNG = true;
+
+      subjectMarks[subject.key] = {
+        theory,
+        practical,
+        total: theory + practical,
+      };
+      subjectGrades[subject.key] = grade;
+      totalPoints += point;
+      totalSubjectsCount += 1;
+      totalObtainedMarks += theory + practical;
       totalFullMarks += subject.fullMarks;
     }
 
-    const averageMark = (total / totalFullMarks) * 100;
-    const grade = getGradeFromAverage(averageMark);
-    const subjectGrades = getSubjectGrades(subjectMarks, visibleSubjects);
+    const calculatedGPA = hasNG
+      ? 0.0
+      : Number((totalPoints / totalSubjectsCount).toFixed(2));
+    const finalGrade = hasNG ? "NG" : getGradeFromGPA(calculatedGPA);
 
     const student = {
       id: Date.now().toString(),
       name: trimmedName,
       dob: trimmedDob,
       school: trimmedSchool,
+      rollNo: trimmedRoll,
       symbolNo: needsSymbolNumber ? trimmedSymbol : "",
       examYear: Number(trimmedYear),
       classLevel,
-      subjectGroup,
-      subjects: visibleSubjects,
+      subjects: allSubjects,
       marks: subjectMarks,
       subjectGrades,
-      total,
+      gpa: calculatedGPA,
+      total: totalObtainedMarks,
       totalFullMarks,
-      grade,
+      grade: finalGrade,
     };
+
     saveStudents([...students, student]);
     setName("");
     setDob("");
-    setSchool("");
+    setSchool(DEFAULT_SCHOOL);
+    setRollNo("");
     setSymbolNo("");
     setExamYear(String(new Date().getFullYear()));
-    setMarks(createEmptyMarks(visibleSubjects));
+    setSubjectGroup("compulsory");
+    setMarks(createEmptyMarks(getResultSubjectsForClass(classLevel)));
   };
 
   const deleteStudent = (id) => {
-    Alert.alert("Delete Student", "Remove this student from the list?", [
+    const doDelete = () =>
+      saveStudents(students.filter((s) => s.id !== id));
+
+    if (Platform.OS === "web") {
+      if (typeof window !== "undefined" && window.confirm("Remove this student?")) {
+        doDelete();
+      }
+      return;
+    }
+
+    Alert.alert("Delete Student", "Remove this student?", [
       { text: "Cancel", style: "cancel" },
-      {
-        text: "Delete",
-        style: "destructive",
-        onPress: () => saveStudents(students.filter((s) => s.id !== id)),
-      },
+      { text: "Delete", style: "destructive", onPress: doDelete },
     ]);
   };
 
   const clearAll = () => {
-    if (students.length === 0) return;
-    Alert.alert("Clear All", "Delete all student records?", [
+    const remaining = students.filter(
+      (s) => Number(s.classLevel) !== Number(classLevel)
+    );
+    if (Platform.OS === "web") {
+      if (
+        typeof window !== "undefined" &&
+        window.confirm(`Clear all Class ${classLevel} results?`)
+      ) {
+        saveStudents(remaining);
+      }
+      return;
+    }
+    Alert.alert(`Clear Class ${classLevel}`, `Delete all Class ${classLevel} results?`, [
       { text: "Cancel", style: "cancel" },
-      {
-        text: "Clear All",
-        style: "destructive",
-        onPress: () => saveStudents([]),
-      },
+      { text: "Clear", style: "destructive", onPress: () => saveStudents(remaining) },
     ]);
   };
 
@@ -365,188 +407,159 @@ export default function App() {
     setExportingId(student.id);
     try {
       if (isWebPdfPrint()) {
-        Alert.alert(
-          "Print Marksheet",
-          "Only the marksheet will open for printing. Choose 'Save as PDF' in the dialog.",
-        );
+        Alert.alert("Print Marksheet", "Opening print view.");
       }
       await generateAndShareStudentPdf(student, roll);
     } catch {
-      Alert.alert("Export Failed", "Could not generate PDF. Please try again.");
+      Alert.alert("Export Failed", "Could not generate PDF.");
     } finally {
       setExportingId(null);
     }
   };
 
-  const stats = useMemo(() => {
-    const totalStudents = students.length;
-    const averageGrade =
-      totalStudents > 0
-        ? getGradeFromAverage(
-            students.reduce(
-              (acc, curr) => acc + (curr.total / curr.totalFullMarks) * 100,
-              0,
-            ) / totalStudents,
-          )
-        : "—";
-
-    const passed = students.filter((s) => s.grade !== "F" && s.grade !== "NG").length;
-    const passSummary = totalStudents > 0 ? `${passed}/${totalStudents}` : "0/0";
-
-    const topStudent =
-      totalStudents > 0
-        ? [...students].sort(
-            (a, b) =>
-              (b.total / b.totalFullMarks) * 100 -
-              (a.total / a.totalFullMarks) * 100,
-          )[0].name
-        : null;
-
-    const gradeCounts = { A: 0, B: 0, C: 0, F: 0 };
-    students.forEach((s) => {
-      if (s.grade === "A+" || s.grade === "A") gradeCounts.A++;
-      else if (s.grade === "B+" || s.grade === "B") gradeCounts.B++;
-      else if (s.grade === "C+" || s.grade === "C" || s.grade === "D") gradeCounts.C++;
-      else gradeCounts.F++;
-    });
-    return {
-      totalStudents,
-      averageGrade,
-      passSummary,
-      topStudent,
-      gradeCounts,
-    };
-  }, [students]);
-
   const filteredStudents = useMemo(() => {
     const query = search.trim().toLowerCase();
-    return students.filter((s) => {
-      const matchesClass = Number(s.classLevel) === Number(classLevel);
-      const matchesName = !query || s.name.toLowerCase().includes(query);
-      return matchesClass && matchesName;
-    });
+    return students.filter(
+      (s) =>
+        Number(s.classLevel) === Number(classLevel) &&
+        (!query || s.name.toLowerCase().includes(query))
+    );
   }, [students, search, classLevel]);
 
-  const sortedStudents = useMemo(
-    () =>
-      [...filteredStudents].sort((a, b) => {
-        const bPercent = (b.total / b.totalFullMarks) * 100;
-        const aPercent = (a.total / a.totalFullMarks) * 100;
-        return bPercent - aPercent;
-      }),
-    [filteredStudents],
-  );
-
-  const dynamicContainer = isDarkMode ? styles.darkContainer : styles.lightContainer;
-  const dynamicTextMain = isDarkMode ? styles.textDarkMain : styles.textLightMain;
-  const dynamicCard = isDarkMode ? styles.cardDark : styles.cardLight;
-  const dynamicInput = isDarkMode ? styles.inputDark : styles.inputLight;
+  const dynamicContainer =
+    themeMode === "dark"
+      ? styles.darkContainer
+      : themeMode === "eyecare"
+        ? styles.eyeCareContainer
+        : styles.lightContainer;
+  const dynamicTextMain =
+    themeMode === "dark"
+      ? styles.textDarkMain
+      : themeMode === "eyecare"
+        ? styles.textEyeCareMain
+        : styles.textLightMain;
+  const dynamicCard =
+    themeMode === "dark"
+      ? styles.cardDark
+      : themeMode === "eyecare"
+        ? styles.cardEyeCare
+        : styles.cardLight;
+  const dynamicInput =
+    themeMode === "dark"
+      ? styles.inputDark
+      : themeMode === "eyecare"
+        ? styles.inputEyeCare
+        : styles.inputLight;
+  const eyeCareLabel = themeMode === "eyecare" ? { color: "#78350f" } : null;
 
   return (
     <SafeAreaView style={[styles.container, dynamicContainer]}>
       <ScrollView showsVerticalScrollIndicator={false}>
         <View style={styles.header}>
-          <Text style={[styles.title, dynamicTextMain]}>Student Result Manager</Text>
-          <Text style={styles.subtitle}>
-            Class 1-12 compulsory subjects and class 9-12 Computer Engineering
+          <Text style={[styles.title, dynamicTextMain]}>Nepal CDC Result Manager</Text>
+          <Text style={[styles.subtitle, eyeCareLabel]}>
+            Letter Grading System 2078 Compliant
           </Text>
           <Text style={styles.savedHint}>
-            {isLoadingSaved ? "Loading saved results..." : "Saved results stay on this device"}
+            {isLoadingSaved
+              ? "Loading saved results..."
+              : "Saved results stay on this device"}
           </Text>
-        </View>
 
-        <View style={styles.statsGrid}>
-          <View style={[styles.statCard, dynamicCard, styles.statCardBlue]}>
-            <Text style={styles.statEmoji}>ST</Text>
-            <Text style={[styles.statNumber, isDarkMode && { color: "#fff" }]}>
-              {stats.totalStudents}
-            </Text>
-            <Text style={styles.statLabel}>Students</Text>
-          </View>
-          <View style={[styles.statCard, dynamicCard, styles.statCardGreen]}>
-            <Text style={styles.statEmoji}>GR</Text>
-            <Text style={[styles.statNumber, isDarkMode && { color: "#fff" }]}>
-              {stats.averageGrade}
-            </Text>
-            <Text style={styles.statLabel}>Class Grade</Text>
-          </View>
-          <View style={[styles.statCard, dynamicCard, styles.statCardPurple]}>
-            <Text style={styles.statEmoji}>OK</Text>
-            <Text style={[styles.statNumber, isDarkMode && { color: "#fff" }]}>
-              {stats.passSummary}
-            </Text>
-            <Text style={styles.statLabel}>Passed</Text>
-          </View>
-          <View style={[styles.statCard, dynamicCard, styles.statCardOrange]}>
-            <Text style={styles.statEmoji}>TOP</Text>
-            <Text
-              style={[styles.statNumberSmall, isDarkMode && { color: "#fff" }]}
-              numberOfLines={1}
+          <View style={styles.themeSelector}>
+            <TouchableOpacity
+              style={[
+                styles.themeBtn,
+                themeMode === "light" && styles.themeBtnActiveLight,
+              ]}
+              onPress={() => setThemeMode("light")}
             >
-              {stats.topStudent || "—"}
-            </Text>
-            <Text style={styles.statLabel}>Top Student</Text>
+              <Text
+                style={[
+                  styles.themeBtnText,
+                  themeMode === "light" && styles.themeBtnTextActive,
+                ]}
+              >
+                White
+              </Text>
+            </TouchableOpacity>
+            <TouchableOpacity
+              style={[
+                styles.themeBtn,
+                themeMode === "eyecare" && styles.themeBtnActiveEyeCare,
+              ]}
+              onPress={() => setThemeMode("eyecare")}
+            >
+              <Text
+                style={[
+                  styles.themeBtnText,
+                  themeMode === "eyecare" && styles.themeBtnTextActiveEyeCare,
+                ]}
+              >
+                Eye Care
+              </Text>
+            </TouchableOpacity>
+            <TouchableOpacity
+              style={[
+                styles.themeBtn,
+                themeMode === "dark" && styles.themeBtnActiveDark,
+              ]}
+              onPress={() => setThemeMode("dark")}
+            >
+              <Text
+                style={[
+                  styles.themeBtnText,
+                  themeMode === "dark" && styles.themeBtnTextActive,
+                ]}
+              >
+                Dark
+              </Text>
+            </TouchableOpacity>
           </View>
         </View>
-
-        {students.length > 0 && (
-          <View style={[styles.gradeBar, dynamicCard]}>
-            <Text style={[styles.sectionTitle, dynamicTextMain]}>Grade Distribution</Text>
-            <View style={styles.gradeRow}>
-              {GRADE_SCALE.map(({ grade, label, color }) => (
-                <View key={grade} style={styles.gradeChip}>
-                  <View style={[styles.gradeDot, { backgroundColor: color }]} />
-                  <Text style={[styles.gradeChipText, isDarkMode && { color: "#cbd5e1" }]}>
-                    {grade} ({label}): {stats.gradeCounts[grade] ?? 0}
-                  </Text>
-                </View>
-              ))}
-            </View>
-          </View>
-        )}
 
         <View style={[styles.formBox, dynamicCard]}>
-          <Text style={[styles.formTitle, dynamicTextMain]}>Add Student Result</Text>
-
+          <Text style={[styles.formTitle, dynamicTextMain]}>Add Student Marksheet</Text>
           <TextInput
             placeholder="Student Name"
             style={[styles.input, dynamicInput]}
             value={name}
             onChangeText={setName}
-            placeholderTextColor="#64748b"
+            placeholderTextColor="#888"
           />
-
           <View style={styles.rowInputs}>
             <TextInput
               placeholder="DOB (28-Aug-1993)"
-              style={[
-                styles.input,
-                needsSymbolNumber ? styles.halfInput : styles.fullInput,
-                dynamicInput,
-              ]}
+              style={[styles.input, styles.halfInput, dynamicInput]}
               value={dob}
               onChangeText={setDob}
-              placeholderTextColor="#64748b"
+              placeholderTextColor="#888"
             />
-            {needsSymbolNumber && (
-              <TextInput
-                placeholder="Symbol No."
-                style={[styles.input, styles.halfInput, dynamicInput]}
-                value={symbolNo}
-                onChangeText={setSymbolNo}
-                placeholderTextColor="#64748b"
-              />
-            )}
+            <TextInput
+              placeholder="Roll No."
+              style={[styles.input, styles.halfInput, dynamicInput]}
+              value={rollNo}
+              onChangeText={setRollNo}
+              keyboardType="numeric"
+              placeholderTextColor="#888"
+            />
           </View>
-
+          {needsSymbolNumber && (
+            <TextInput
+              placeholder="Symbol No."
+              style={[styles.input, dynamicInput]}
+              value={symbolNo}
+              onChangeText={setSymbolNo}
+              placeholderTextColor="#888"
+            />
+          )}
           <TextInput
-            placeholder="School Name"
+            placeholder={DEFAULT_SCHOOL}
             style={[styles.input, dynamicInput]}
             value={school}
             onChangeText={setSchool}
-            placeholderTextColor="#64748b"
+            placeholderTextColor="#888"
           />
-
           <TextInput
             placeholder="Exam Year (e.g. 2026)"
             style={[styles.input, dynamicInput]}
@@ -554,10 +567,10 @@ export default function App() {
             onChangeText={setExamYear}
             keyboardType="numeric"
             maxLength={4}
-            placeholderTextColor="#64748b"
+            placeholderTextColor="#888"
           />
 
-          <Text style={styles.markLabel}>Class</Text>
+          <Text style={[styles.markLabel, eyeCareLabel]}>Select Class</Text>
           <View style={styles.classGrid}>
             {CLASSES.map((item) => (
               <TouchableOpacity
@@ -565,125 +578,116 @@ export default function App() {
                 style={[styles.classBtn, classLevel === item && styles.classBtnActive]}
                 onPress={() => handleClassChange(item)}
               >
-                <Text style={[styles.classBtnText, classLevel === item && styles.classBtnTextActive]}>
+                <Text
+                  style={[
+                    styles.classBtnText,
+                    classLevel === item && styles.classBtnTextActive,
+                  ]}
+                >
                   {item}
                 </Text>
               </TouchableOpacity>
             ))}
           </View>
 
-          <View style={styles.groupSwitch}>
-            <TouchableOpacity
-              style={[
-                styles.groupBtn,
-                subjectGroup === "compulsory" && styles.groupBtnActive,
-              ]}
-              onPress={() => handleSubjectGroupChange("compulsory")}
-            >
-              <Text
+          {hasEngineeringSubjects ? (
+            <View style={styles.groupSwitch}>
+              <TouchableOpacity
                 style={[
-                  styles.groupBtnText,
-                  subjectGroup === "compulsory" && styles.groupBtnTextActive,
+                  styles.groupBtn,
+                  subjectGroup === "compulsory" && styles.groupBtnActive,
                 ]}
+                onPress={() => handleSubjectGroupChange("compulsory")}
               >
-                Compulsory
-              </Text>
-            </TouchableOpacity>
-            <TouchableOpacity
-              style={[
-                styles.groupBtn,
-                subjectGroup === "computer" && styles.groupBtnActive,
-                !COMPUTER_ENGINEERING_SUBJECTS_BY_CLASS[classLevel] && styles.groupBtnDisabled,
-              ]}
-              onPress={() => handleSubjectGroupChange("computer")}
-            >
-              <Text
+                <Text
+                  style={[
+                    styles.groupBtnText,
+                    subjectGroup === "compulsory" && styles.groupBtnTextActive,
+                  ]}
+                >
+                  Compulsory
+                </Text>
+              </TouchableOpacity>
+              <TouchableOpacity
                 style={[
-                  styles.groupBtnText,
-                  subjectGroup === "computer" && styles.groupBtnTextActive,
+                  styles.groupBtn,
+                  subjectGroup === "computer" && styles.groupBtnActive,
                 ]}
+                onPress={() => handleSubjectGroupChange("computer")}
               >
-                Computer Engineering
-              </Text>
-            </TouchableOpacity>
-          </View>
-
-          <View style={styles.selectionSummary}>
-            <View style={styles.summaryItem}>
-              <Text style={styles.summaryLabel}>Selected Class</Text>
-              <Text style={styles.summaryValue}>{classLevel}</Text>
+                <Text
+                  style={[
+                    styles.groupBtnText,
+                    subjectGroup === "computer" && styles.groupBtnTextActive,
+                  ]}
+                >
+                  Computer Engineering
+                </Text>
+              </TouchableOpacity>
             </View>
-            <View style={styles.summaryItem}>
-              <Text style={styles.summaryLabel}>Subjects</Text>
-              <Text style={styles.summaryValue}>{subjects.length}</Text>
-            </View>
-          </View>
+          ) : (
+            <Text style={styles.groupHint}>
+              Computer Engineering is available for classes 9–12
+            </Text>
+          )}
 
+          <Text style={[styles.subjectSectionTitle, dynamicTextMain]}>
+            {subjectGroup === "computer"
+              ? "Computer Engineering Subjects"
+              : "Compulsory Subjects"}
+          </Text>
           <View style={styles.marksGrid}>
-            {subjects.map((subject) => (
+            {visibleSubjects.map((subject) => (
               <View key={subject.key} style={styles.markInputWrap}>
-                <Text style={styles.markLabel} numberOfLines={2}>
+                <Text style={[styles.markLabel, eyeCareLabel]} numberOfLines={2}>
                   {subject.label}
                 </Text>
                 {subject.theoryMarks > 0 && (
                   <TextInput
-                    placeholder={`Theory / ${subject.theoryMarks}`}
+                    placeholder={`TH / ${subject.theoryMarks} (Min 35%)`}
                     style={[styles.markInput, dynamicInput]}
                     keyboardType="numeric"
                     value={marks[subject.key]?.theory ?? ""}
-                    onChangeText={(value) =>
-                      setMarks((prev) => ({
-                        ...prev,
-                        [subject.key]: {
-                          theory: value.replace(/[^0-9.]/g, ""),
-                          practical: prev[subject.key]?.practical ?? "",
-                        },
-                      }))
-                    }
-                    placeholderTextColor="#64748b"
-                    maxLength={3}
+                    onChangeText={(v) => updateMark(subject.key, "theory", v)}
+                    placeholderTextColor="#888"
                   />
                 )}
                 {subject.practicalMarks > 0 && (
                   <TextInput
-                    placeholder={`Practical / ${subject.practicalMarks}`}
+                    placeholder={`PR / ${subject.practicalMarks} (Min 40%)`}
                     style={[styles.markInput, dynamicInput]}
                     keyboardType="numeric"
                     value={marks[subject.key]?.practical ?? ""}
-                    onChangeText={(value) =>
-                      setMarks((prev) => ({
-                        ...prev,
-                        [subject.key]: {
-                          theory: prev[subject.key]?.theory ?? "",
-                          practical: value.replace(/[^0-9.]/g, ""),
-                        },
-                      }))
-                    }
-                    placeholderTextColor="#64748b"
-                    maxLength={3}
+                    onChangeText={(v) => updateMark(subject.key, "practical", v)}
+                    placeholderTextColor="#888"
                   />
                 )}
               </View>
             ))}
           </View>
 
+          {hasEngineeringSubjects && (
+            <Text style={styles.groupHint}>
+              Fill Compulsory, then switch to Computer Engineering. Both groups are
+              saved in the PDF.
+            </Text>
+          )}
+
           <TouchableOpacity style={styles.primaryBtn} onPress={addStudent}>
-            <Text style={styles.primaryBtnText}>Add Result</Text>
+            <Text style={styles.primaryBtnText}>Save & Calculate Grade</Text>
           </TouchableOpacity>
         </View>
 
         <View style={styles.listSection}>
           <View style={styles.listHeader}>
             <Text style={[styles.sectionTitle, dynamicTextMain]}>
-              Class {classLevel} Results ({sortedStudents.length})
+              Class {classLevel} Results ({filteredStudents.length})
             </Text>
-            <View style={styles.listActions}>
-              {students.length > 0 && (
-                <TouchableOpacity style={styles.clearBtn} onPress={clearAll}>
-                  <Text style={styles.clearBtnText}>Clear</Text>
-                </TouchableOpacity>
-              )}
-            </View>
+            {filteredStudents.length > 0 && (
+              <TouchableOpacity style={styles.clearBtn} onPress={clearAll}>
+                <Text style={styles.clearBtnText}>Clear Class {classLevel}</Text>
+              </TouchableOpacity>
+            )}
           </View>
 
           {students.length > 0 && (
@@ -692,151 +696,61 @@ export default function App() {
               style={[styles.searchInput, dynamicInput]}
               value={search}
               onChangeText={setSearch}
-              placeholderTextColor="#64748b"
+              placeholderTextColor="#888"
             />
           )}
 
-          {sortedStudents.length === 0 ? (
+          {filteredStudents.length === 0 ? (
             <View style={[styles.emptyState, dynamicCard]}>
-              <Text style={styles.emptyEmoji}>--</Text>
               <Text style={[styles.emptyTitle, dynamicTextMain]}>
                 {students.length === 0 ? "No results yet" : "No students found"}
               </Text>
               <Text style={styles.emptyText}>
                 {students.length === 0
                   ? "Add student marks using the form above"
-                  : "Try a different search term"}
+                  : "Try a different search or class"}
               </Text>
             </View>
           ) : (
-            <View style={[styles.tableCard, dynamicCard]}>
-              <ScrollView horizontal showsHorizontalScrollIndicator={false} bounces={false}>
-                <View style={styles.table}>
-                  <View style={[styles.tableRow, styles.tableHeader]}>
-                    <Text style={[styles.th, styles.colRank]}>#</Text>
-                    <Text style={[styles.th, styles.colName]}>Student</Text>
-                    <Text style={[styles.th, styles.colClass]}>Class</Text>
-                    {resultSubjects.map(({ key, short }) => (
-                      <Text key={key} style={[styles.th, styles.colMark]}>
-                        {short}
-                      </Text>
-                    ))}
-                    <Text style={[styles.th, styles.colTotal]}>Total</Text>
-                    <Text style={[styles.th, styles.colGrade]}>Grade</Text>
-                    <Text style={[styles.th, styles.colPdf]}>PDF</Text>
-                    <View style={styles.colDel} />
-                  </View>
-
-                  {sortedStudents.map((item, index) => (
-                    <View
-                      key={item.id}
-                      style={[
-                        styles.tableRow,
-                        index % 2 === 1 &&
-                          (isDarkMode ? styles.tableRowAltDark : styles.tableRowAlt),
-                        index === sortedStudents.length - 1 && styles.tableRowLast,
-                        isDarkMode && { borderBottomColor: "#334155" },
-                      ]}
-                    >
-                      <Text
-                        style={[
-                          styles.td, 
-                          styles.colRank,
-                          styles.tdRank,
-                          isDarkMode && { color: "#94a3b8" },
-                        ]}
-                      >
-                        {index + 1}
-                      </Text>
-                      <Text
-                        style={[
-                          styles.td,
-                          styles.colName,
-                          styles.tdName,
-                          isDarkMode && { color: "#e2e8f0" },
-                        ]}
-                        numberOfLines={2}
-                      >
-                        {item.name}
-                      </Text>
-                      <Text style={[styles.td, styles.colClass, isDarkMode && { color: "#e2e8f0" }]}>
-                        {item.classLevel}
-                      </Text>
-                      {resultSubjects.map(({ key, fullMarks }) => {
-                        const subjectGrade =
-                          item.subjectGrades?.[key] ??
-                          getGradeFromMark(
-                            ((item.marks[key]?.total ?? 0) / (fullMarks || 100)) * 100,
-                          );
-                        return (
-                          <View key={key} style={[styles.colMark, styles.tdCenter]}>
-                            <Text style={[styles.subjectGrade, gradeStyle(subjectGrade)]}>
-                              {item.marks[key] ? subjectGrade : "-"}
-                            </Text>
-                          </View>
-                        );
-                      })}
-                      <Text
-                        style={[
-                          styles.td,
-                          styles.colTotal,
-                          styles.tdBold,
-                          isDarkMode && { color: "#38bdf8" },
-                        ]}
-                      >
-                        {item.total}/{item.totalFullMarks}
-                      </Text>
-                      <View style={[styles.colGrade, styles.tdCenter]}>
-                        <Text style={[styles.gradePill, gradeStyle(item.grade)]}>
-                          {item.grade}
-                        </Text>
-                      </View>
-                      <TouchableOpacity
-                        style={[styles.colPdf, styles.pdfCell]}
-                        onPress={() => handleExportStudentPdf(item, index + 1)}
-                        disabled={exportingId === item.id}
-                      >
-                        {exportingId === item.id ? (
-                          <ActivityIndicator color="#38bdf8" size="small" />
-                        ) : (
-                          <Text style={styles.pdfIcon}>PDF</Text>
-                        )}
-                      </TouchableOpacity>
-                      <TouchableOpacity
-                        style={[styles.colDel, styles.delCell]}
-                        onPress={() => deleteStudent(item.id)}
-                      >
-                        <Text style={styles.deleteBtnText}>x</Text>
-                      </TouchableOpacity>
-                    </View>
-                  ))}
-                </View>
-              </ScrollView>
-              <Text
-                style={[
-                  styles.tableHint,
-                  isDarkMode && {
-                    backgroundColor: "#1e293b",
-                    borderTopColor: "#334155",
-                  },
-                ]}
+            filteredStudents.map((item, index) => (
+              <View
+                key={item.id}
+                style={[styles.tableCard, dynamicCard, styles.resultCard]}
               >
-                Subject columns show grades. Total shows obtained/full marks.
-              </Text>
-            </View>
-          )}
-        </View>
-
-        <View style={[styles.gradeScale, dynamicCard]}>
-          <Text style={styles.gradeScaleTitle}>Grading Scale</Text>
-          <View style={styles.gradeScaleRow}>
-            {GRADE_SCALE.map(({ grade, label, color }) => (
-              <View key={grade} style={styles.scaleItem}>
-                <Text style={[styles.scaleGrade, { color }]}>{grade}</Text>
-                <Text style={styles.scaleRange}>{label}</Text>
+                <View style={styles.resultRow}>
+                  <View style={styles.resultInfo}>
+                    <Text style={[styles.resultName, dynamicTextMain]}>
+                      {item.name}
+                    </Text>
+                    <Text style={styles.resultMeta}>
+                      Roll: {item.rollNo || "—"} · GPA:{" "}
+                      {item.gpa > 0 ? item.gpa : "NG"} · {item.total}/
+                      {item.totalFullMarks}
+                    </Text>
+                  </View>
+                  <View style={styles.resultActions}>
+                    <Text style={[styles.gradePill, gradeStyle(item.grade)]}>
+                      {item.grade}
+                    </Text>
+                    <TouchableOpacity
+                      onPress={() => handleExportStudentPdf(item, index + 1)}
+                      disabled={exportingId === item.id}
+                      style={styles.pdfBtn}
+                    >
+                      {exportingId === item.id ? (
+                        <ActivityIndicator color="#2563eb" size="small" />
+                      ) : (
+                        <Text style={styles.pdfBtnText}>PDF</Text>
+                      )}
+                    </TouchableOpacity>
+                    <TouchableOpacity onPress={() => deleteStudent(item.id)}>
+                      <Text style={styles.deleteBtnText}>X</Text>
+                    </TouchableOpacity>
+                  </View>
+                </View>
               </View>
-            ))}
-          </View>
+            ))
+          )}
         </View>
       </ScrollView>
     </SafeAreaView>
@@ -847,236 +761,201 @@ const styles = StyleSheet.create({
   container: { flex: 1 },
   lightContainer: { backgroundColor: "#f0f4ff" },
   darkContainer: { backgroundColor: "#0f172a" },
+  eyeCareContainer: { backgroundColor: "#fef3c7" },
   textLightMain: { color: "#1e3a8a" },
   textDarkMain: { color: "#f8fafc" },
+  textEyeCareMain: { color: "#451a03" },
   cardLight: { backgroundColor: "white", borderColor: "#e2e8f0" },
-  cardDark: { backgroundColor: "#1e293b", borderColor: "#334155", shadowColor: "#000" },
+  cardDark: { backgroundColor: "#1e293b", borderColor: "#334155" },
+  cardEyeCare: { backgroundColor: "#fffbeb", borderColor: "#fde68a" },
   inputLight: { backgroundColor: "#f8fafc", borderColor: "#e2e8f0", color: "#000" },
   inputDark: { backgroundColor: "#0f172a", borderColor: "#334155", color: "#fff" },
-  header: { paddingHorizontal: 20, paddingTop: 16, paddingBottom: 8, alignItems: "center" },
-  title: { fontSize: 26, fontWeight: "bold", textAlign: "center" },
-  subtitle: { fontSize: 14, color: "#64748b", textAlign: "center", marginTop: 4 },
+  inputEyeCare: {
+    backgroundColor: "#fef3c7",
+    borderColor: "#fcd34d",
+    color: "#451a03",
+  },
+  header: {
+    paddingHorizontal: 20,
+    paddingTop: 16,
+    paddingBottom: 8,
+    alignItems: "center",
+  },
+  title: { fontSize: 24, fontWeight: "bold" },
+  subtitle: { fontSize: 13, color: "#64748b", marginTop: 2 },
   savedHint: {
     color: "#2563eb",
     fontSize: 12,
     fontWeight: "700",
-    marginTop: 8,
-    textAlign: "center",
+    marginTop: 6,
   },
-  statsGrid: {
+  themeSelector: {
     flexDirection: "row",
-    flexWrap: "wrap",
-    paddingHorizontal: 12,
-    gap: 8,
-    marginTop: 16,
-    marginBottom: 12,
+    backgroundColor: "rgba(0,0,0,0.06)",
+    padding: 4,
+    borderRadius: 20,
+    marginTop: 10,
+    gap: 4,
   },
-  statCard: {
-    width: "47%",
-    borderRadius: 16,
+  themeBtn: { paddingVertical: 6, paddingHorizontal: 14, borderRadius: 16 },
+  themeBtnActiveLight: { backgroundColor: "#ffffff" },
+  themeBtnActiveEyeCare: { backgroundColor: "#fcd34d" },
+  themeBtnActiveDark: { backgroundColor: "#334155" },
+  themeBtnText: { fontSize: 12, fontWeight: "700", color: "#64748b" },
+  themeBtnTextActive: { color: "#2563eb" },
+  themeBtnTextActiveEyeCare: { color: "#78350f" },
+  formBox: {
+    marginHorizontal: 16,
     padding: 16,
-    alignItems: "center",
-    elevation: 3,
-    shadowOffset: { width: 0, height: 2 },
-    shadowOpacity: 0.08,
-    shadowRadius: 4,
+    borderRadius: 16,
+    marginBottom: 12,
+    borderWidth: 1,
   },
-  statCardBlue: { borderLeftWidth: 4, borderLeftColor: "#2563eb" },
-  statCardGreen: { borderLeftWidth: 4, borderLeftColor: "#16a34a" },
-  statCardPurple: { borderLeftWidth: 4, borderLeftColor: "#7c3aed" },
-  statCardOrange: { borderLeftWidth: 4, borderLeftColor: "#ea580c" },
-  statEmoji: { fontSize: 14, marginBottom: 4, color: "#64748b", fontWeight: "800" },
-  statNumber: { fontSize: 24, fontWeight: "bold", color: "#1e293b" },
-  statNumberSmall: { fontSize: 14, fontWeight: "bold", color: "#1e293b", textAlign: "center" },
-  statLabel: { fontSize: 12, color: "#64748b", marginTop: 2 },
-  gradeBar: { marginHorizontal: 16, marginBottom: 12, padding: 16, borderRadius: 16, elevation: 2 },
-  gradeRow: { flexDirection: "row", flexWrap: "wrap", gap: 12, marginTop: 8 },
-  gradeChip: { flexDirection: "row", alignItems: "center", gap: 6 },
-  gradeDot: { width: 10, height: 10, borderRadius: 5 },
-  gradeChipText: { fontSize: 13, color: "#475569", fontWeight: "500" },
-  formBox: { marginHorizontal: 16, padding: 20, borderRadius: 16, marginBottom: 12, elevation: 3 },
-  formTitle: { fontSize: 18, fontWeight: "bold", marginBottom: 16 },
-  input: { borderWidth: 1.5, padding: 14, borderRadius: 12, marginBottom: 14, fontSize: 15 },
+  formTitle: { fontSize: 16, fontWeight: "bold", marginBottom: 12 },
+  input: {
+    borderWidth: 1.5,
+    padding: 12,
+    borderRadius: 10,
+    marginBottom: 10,
+    fontSize: 14,
+  },
   rowInputs: { flexDirection: "row", gap: 8 },
   halfInput: { flex: 1 },
-  fullInput: { flex: 1 },
-  classGrid: { flexDirection: "row", flexWrap: "wrap", gap: 8, marginBottom: 12 },
+  classGrid: {
+    flexDirection: "row",
+    flexWrap: "wrap",
+    gap: 6,
+    marginBottom: 12,
+    marginTop: 4,
+  },
   classBtn: {
-    width: 38,
-    height: 34,
-    borderRadius: 10,
+    width: 34,
+    height: 32,
+    borderRadius: 8,
     backgroundColor: "#e2e8f0",
     alignItems: "center",
     justifyContent: "center",
   },
   classBtnActive: { backgroundColor: "#2563eb" },
-  classBtnText: { color: "#334155", fontWeight: "700" },
+  classBtnText: { color: "#334155", fontWeight: "700", fontSize: 12 },
   classBtnTextActive: { color: "white" },
   groupSwitch: {
     flexDirection: "row",
-    backgroundColor: "#e2e8f0",
+    backgroundColor: "#dbeafe",
+    borderWidth: 2,
+    borderColor: "#2563eb",
     padding: 4,
     borderRadius: 12,
     marginBottom: 12,
   },
-  groupBtn: { flex: 1, borderRadius: 10, paddingVertical: 10, alignItems: "center" },
-  groupBtnActive: { backgroundColor: "#2563eb" },
-  groupBtnDisabled: { opacity: 0.45 },
-  groupBtnText: { color: "#475569", fontSize: 13, fontWeight: "700" },
-  groupBtnTextActive: { color: "white" },
-  selectionSummary: {
-    backgroundColor: "#eff6ff",
-    borderColor: "#bfdbfe",
-    borderRadius: 14,
-    borderWidth: 1,
-    flexDirection: "row",
-    flexWrap: "wrap",
-    gap: 8,
-    marginBottom: 14,
-    padding: 10,
-  },
-  summaryItem: {
-    backgroundColor: "white",
+  groupBtn: {
+    flex: 1,
     borderRadius: 10,
-    flexGrow: 1,
-    minWidth: "30%",
-    padding: 10,
+    paddingVertical: 12,
+    alignItems: "center",
   },
-  summaryLabel: {
-    color: "#64748b",
-    fontSize: 11,
-    fontWeight: "700",
-  },
-  summaryValue: {
-    color: "#1e3a8a",
-    fontSize: 18,
-    fontWeight: "900",
-    marginTop: 2,
-  },
-  marksGrid: { flexDirection: "row", flexWrap: "wrap", gap: 8, marginBottom: 4 },
-  markInputWrap: { width: "47%", marginBottom: 8 },
-  markLabel: { fontSize: 12, color: "#64748b", marginBottom: 6, fontWeight: "600" },
-  markInput: {
-    borderWidth: 1.5,
-    padding: 12,
-    borderRadius: 12,
-    fontSize: 15,
+  groupBtnActive: { backgroundColor: "#2563eb" },
+  groupBtnText: { color: "#1e3a8a", fontSize: 13, fontWeight: "700" },
+  groupBtnTextActive: { color: "white" },
+  groupHint: {
+    color: "#2563eb",
+    fontSize: 12,
+    fontWeight: "600",
+    marginBottom: 10,
     textAlign: "center",
+  },
+  subjectSectionTitle: {
+    fontSize: 14,
+    fontWeight: "800",
     marginBottom: 8,
   },
-  primaryBtn: { backgroundColor: "#2563eb", padding: 16, borderRadius: 12, marginTop: 12 },
-  primaryBtnText: { color: "white", textAlign: "center", fontSize: 16, fontWeight: "bold" },
-  listSection: { marginHorizontal: 16, marginBottom: 12 },
+  marksGrid: { flexDirection: "row", flexWrap: "wrap", gap: 8 },
+  markInputWrap: { width: "48%", marginBottom: 6 },
+  markLabel: {
+    fontSize: 12,
+    color: "#64748b",
+    marginBottom: 4,
+    fontWeight: "600",
+  },
+  markInput: {
+    borderWidth: 1.5,
+    padding: 10,
+    borderRadius: 8,
+    fontSize: 13,
+    textAlign: "center",
+    marginBottom: 4,
+  },
+  primaryBtn: {
+    backgroundColor: "#2563eb",
+    padding: 14,
+    borderRadius: 10,
+    marginTop: 10,
+  },
+  primaryBtnText: {
+    color: "white",
+    textAlign: "center",
+    fontSize: 15,
+    fontWeight: "bold",
+  },
+  listSection: { marginHorizontal: 16, marginBottom: 20 },
   listHeader: {
     flexDirection: "row",
     justifyContent: "space-between",
     alignItems: "center",
     marginBottom: 10,
   },
-  sectionTitle: { fontSize: 17, fontWeight: "bold" },
-  listActions: { flexDirection: "row", gap: 8 },
-  clearBtn: { backgroundColor: "#fee2e2", paddingHorizontal: 12, paddingVertical: 8, borderRadius: 10 },
-  clearBtnText: { color: "#dc2626", fontWeight: "600", fontSize: 13 },
-  searchInput: { borderWidth: 1.5, padding: 12, borderRadius: 12, marginBottom: 12, fontSize: 14 },
-  emptyState: { borderRadius: 16, padding: 32, alignItems: "center", elevation: 2 },
-  emptyEmoji: { fontSize: 24, marginBottom: 8, color: "#94a3b8" },
-  emptyTitle: { fontSize: 16, fontWeight: "bold" },
-  emptyText: { fontSize: 13, color: "#94a3b8", marginTop: 4, textAlign: "center" },
-  tableCard: {
-    borderRadius: 16,
-    overflow: "hidden",
+  sectionTitle: { fontSize: 16, fontWeight: "bold" },
+  clearBtn: {
+    backgroundColor: "#fee2e2",
+    paddingHorizontal: 10,
+    paddingVertical: 6,
+    borderRadius: 8,
+  },
+  clearBtnText: { color: "#dc2626", fontWeight: "600", fontSize: 12 },
+  searchInput: {
+    borderWidth: 1.5,
+    padding: 12,
+    borderRadius: 10,
+    marginBottom: 12,
+    fontSize: 14,
+  },
+  emptyState: {
+    borderRadius: 12,
     borderWidth: 1,
-    elevation: 2,
-    shadowOffset: { width: 0, height: 2 },
-    shadowOpacity: 0.06,
-    shadowRadius: 8,
-  },
-  table: { minWidth: "100%" },
-  tableRow: {
-    flexDirection: "row",
+    padding: 28,
     alignItems: "center",
-    borderBottomWidth: 1,
-    borderBottomColor: "#f1f5f9",
-    minHeight: 48,
   },
-  tableHeader: { backgroundColor: "#1e3a8a", borderBottomWidth: 0, minHeight: 44 },
-  tableRowAlt: { backgroundColor: "#f8fafc" },
-  tableRowAltDark: { backgroundColor: "#1e293b" },
-  tableRowLast: { borderBottomWidth: 0 },
-  th: {
-    color: "#fff",
-    fontSize: 11,
-    fontWeight: "700",
+  emptyTitle: { fontSize: 16, fontWeight: "bold" },
+  emptyText: {
+    fontSize: 13,
+    color: "#94a3b8",
+    marginTop: 4,
     textAlign: "center",
-    paddingVertical: 12,
-    paddingHorizontal: 4,
-    letterSpacing: 0.2,
   },
-  td: {
-    fontSize: 12,
-    color: "#334155",
-    textAlign: "center",
-    paddingVertical: 10,
-    paddingHorizontal: 4,
+  tableCard: { borderRadius: 12, borderWidth: 1 },
+  resultCard: { marginBottom: 10, padding: 12 },
+  resultRow: {
+    flexDirection: "row",
+    justifyContent: "space-between",
+    alignItems: "center",
   },
-  tdRank: { color: "#64748b", fontWeight: "600" },
-  tdName: { textAlign: "left", fontWeight: "600", color: "#1e293b", paddingLeft: 8 },
-  tdBold: { fontWeight: "700", color: "#1e3a8a" },
-  tdCenter: { alignItems: "center", justifyContent: "center", paddingVertical: 8 },
-  colRank: { width: 36 },
-  colName: { width: 110 },
-  colClass: { width: 48 },
-  colMark: { width: 46 },
-  colTotal: { width: 76 },
-  colGrade: { width: 52 },
-  colPdf: { width: 44 },
-  colDel: { width: 40 },
-  subjectGrade: {
-    fontSize: 11,
-    fontWeight: "bold",
-    paddingHorizontal: 6,
-    paddingVertical: 2,
-    borderRadius: 5,
-    overflow: "hidden",
-    textAlign: "center",
-    minWidth: 22,
-  },
+  resultInfo: { flex: 1, paddingRight: 8 },
+  resultName: { fontSize: 16, fontWeight: "bold" },
+  resultMeta: { fontSize: 12, color: "#64748b", marginTop: 2 },
+  resultActions: { flexDirection: "row", alignItems: "center", gap: 8 },
   gradePill: {
-    fontSize: 11,
+    fontSize: 12,
     fontWeight: "bold",
     paddingHorizontal: 8,
-    paddingVertical: 3,
+    paddingVertical: 2,
     borderRadius: 6,
-    overflow: "hidden",
     textAlign: "center",
-    minWidth: 28,
   },
   gradeA: { backgroundColor: "#dcfce7", color: "#16a34a" },
   gradeB: { backgroundColor: "#dbeafe", color: "#2563eb" },
   gradeC: { backgroundColor: "#ffedd5", color: "#ea580c" },
   gradeF: { backgroundColor: "#fee2e2", color: "#dc2626" },
-  pdfCell: { alignItems: "center", justifyContent: "center", paddingVertical: 10 },
-  pdfIcon: { fontSize: 10, color: "#2563eb", fontWeight: "800" },
-  delCell: { alignItems: "center", justifyContent: "center", paddingVertical: 10 },
-  deleteBtnText: { color: "#dc2626", fontWeight: "bold", fontSize: 14 },
-  tableHint: {
-    fontSize: 11,
-    color: "#94a3b8",
-    textAlign: "center",
-    paddingVertical: 10,
-    paddingHorizontal: 12,
-    borderTopWidth: 1,
-  },
-  gradeScale: { marginHorizontal: 16, marginBottom: 24, padding: 16, borderRadius: 16, elevation: 2 },
-  gradeScaleTitle: {
-    fontSize: 14,
-    fontWeight: "600",
-    color: "#64748b",
-    marginBottom: 10,
-    textAlign: "center",
-  },
-  gradeScaleRow: { flexDirection: "row", justifyContent: "space-around", flexWrap: "wrap", gap: 10 },
-  scaleItem: { alignItems: "center" },
-  scaleGrade: { fontSize: 20, fontWeight: "bold" },
-  scaleRange: { fontSize: 11, color: "#94a3b8", marginTop: 2 },
+  pdfBtn: { minWidth: 28, alignItems: "center" },
+  pdfBtnText: { color: "#2563eb", fontWeight: "bold" },
+  deleteBtnText: { color: "#dc2626", fontWeight: "bold", marginLeft: 4 },
 });
