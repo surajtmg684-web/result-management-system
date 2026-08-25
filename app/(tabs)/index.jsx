@@ -123,7 +123,7 @@ function getSubjectsForClass(classLevel, subjectGroup) {
   if (subjectGroup === "computer" && COMPUTER_ENGINEERING_SUBJECTS_BY_CLASS[classLevel]) {
     return COMPUTER_ENGINEERING_SUBJECTS_BY_CLASS[classLevel];
   }
-  return COMPULSORY_SUBJECTS_BY_CLASS[classLevel];
+  return COMPULSORY_SUBJECTS_BY_CLASS[classLevel] ?? [];
 }
 
 function getResultSubjectsForClass(classLevel) {
@@ -160,35 +160,19 @@ export default function App() {
   const [examYear, setExamYear] = useState(String(new Date().getFullYear()));
   const [classLevel, setClassLevel] = useState(9);
   const [subjectGroup, setSubjectGroup] = useState("compulsory");
-  const hasEngineeringSubjects = Boolean(COMPUTER_ENGINEERING_SUBJECTS_BY_CLASS[classLevel]);
 
-const visibleSubjects = useMemo(
-  () => getSubjectsForClass(classLevel, subjectGroup),
-  [classLevel, subjectGroup],
-);
-const subjects = visibleSubjects;
+  const visibleSubjects = useMemo(
+    () => getSubjectsForClass(classLevel, subjectGroup),
+    [classLevel, subjectGroup]
+  );
+  const subjects = visibleSubjects;
+  const resultSubjects = useMemo(
+    () => getResultSubjectsForClass(classLevel),
+    [classLevel]
+  );
 
-const selectedTheoryMarks = subjects.reduce(
-  (sum, subject) => sum + subject.theoryMarks,
-  0
-);
-
-const selectedPracticalMarks = subjects.reduce(
-  (sum, subject) => sum + subject.practicalMarks,
-  0
-);
-
-const selectedFullMarks = subjects.reduce(
-  (sum, subject) => sum + subject.fullMarks,
-  0
-);
-
-const resultSubjects = useMemo(
-  () => getResultSubjectsForClass(classLevel),
-  [classLevel],
-);
   const [marks, setMarks] = useState(() =>
-    createEmptyMarks(getResultSubjectsForClass(9)),
+    createEmptyMarks(getSubjectsForClass(9, "compulsory"))
   );
   const [students, setStudents] = useState([]);
   const [search, setSearch] = useState("");
@@ -235,20 +219,13 @@ const resultSubjects = useMemo(
     return styles.gradeF;
   }
 
-  const resetMarksFor = (nextClassLevel) => {
-    setMarks(createEmptyMarks(getResultSubjectsForClass(nextClassLevel)));
-  };
-
   const handleClassChange = (nextClassLevel) => {
-    const nextSubjectGroup = COMPUTER_ENGINEERING_SUBJECTS_BY_CLASS[nextClassLevel]
-      ? "compulsory"
-      : "compulsory";
     setClassLevel(nextClassLevel);
-    setSubjectGroup(nextSubjectGroup);
+    setSubjectGroup("compulsory");
     if (!SYMBOL_NUMBER_CLASSES.includes(nextClassLevel)) {
       setSymbolNo("");
     }
-    resetMarksFor(nextClassLevel);
+    setMarks(createEmptyMarks(getSubjectsForClass(nextClassLevel, "compulsory")));
   };
 
   const handleSubjectGroupChange = (nextSubjectGroup) => {
@@ -256,6 +233,7 @@ const resultSubjects = useMemo(
       return;
     }
     setSubjectGroup(nextSubjectGroup);
+    setMarks(createEmptyMarks(getSubjectsForClass(classLevel, nextSubjectGroup)));
   };
 
   const validateMarks = (value, maxMark, subject, part) => {
@@ -295,12 +273,11 @@ const resultSubjects = useMemo(
       return;
     }
 
-    const allSubjects = getResultSubjectsForClass(classLevel);
     const subjectMarks = {};
     let total = 0;
     let totalFullMarks = 0;
 
-    for (const subject of allSubjects) {
+    for (const subject of visibleSubjects) {
       const currentMarks = marks[subject.key] ?? { theory: "", practical: "" };
       const theoryValue = subject.theoryMarks > 0 ? currentMarks.theory : "0";
       const practicalValue = subject.practicalMarks > 0 ? currentMarks.practical : "0";
@@ -334,7 +311,7 @@ const resultSubjects = useMemo(
 
     const averageMark = (total / totalFullMarks) * 100;
     const grade = getGradeFromAverage(averageMark);
-    const subjectGrades = getSubjectGrades(subjectMarks, allSubjects);
+    const subjectGrades = getSubjectGrades(subjectMarks, visibleSubjects);
 
     const student = {
       id: Date.now().toString(),
@@ -345,7 +322,7 @@ const resultSubjects = useMemo(
       examYear: Number(trimmedYear),
       classLevel,
       subjectGroup,
-      subjects: allSubjects,
+      subjects: visibleSubjects,
       marks: subjectMarks,
       subjectGrades,
       total,
@@ -358,7 +335,7 @@ const resultSubjects = useMemo(
     setSchool("");
     setSymbolNo("");
     setExamYear(String(new Date().getFullYear()));
-    setMarks(createEmptyMarks(getResultSubjectsForClass(classLevel)));
+    setMarks(createEmptyMarks(visibleSubjects));
   };
 
   const deleteStudent = (id) => {
@@ -432,7 +409,6 @@ const resultSubjects = useMemo(
       else if (s.grade === "C+" || s.grade === "C" || s.grade === "D") gradeCounts.C++;
       else gradeCounts.F++;
     });
-
     return {
       totalStudents,
       averageGrade,
@@ -641,25 +617,13 @@ const resultSubjects = useMemo(
               <Text style={styles.summaryLabel}>Subjects</Text>
               <Text style={styles.summaryValue}>{subjects.length}</Text>
             </View>
-            <View style={styles.summaryItem}>
-              <Text style={styles.summaryLabel}>Theory</Text>
-              <Text style={styles.summaryValue}>{selectedTheoryMarks}</Text>
-            </View>
-            <View style={styles.summaryItem}>
-              <Text style={styles.summaryLabel}>Practical</Text>
-              <Text style={styles.summaryValue}>{selectedPracticalMarks}</Text>
-            </View>
-            <View style={styles.summaryItem}>
-              <Text style={styles.summaryLabel}>Full Marks</Text>
-              <Text style={styles.summaryValue}>{selectedFullMarks}</Text>
-            </View>
           </View>
 
           <View style={styles.marksGrid}>
             {subjects.map((subject) => (
               <View key={subject.key} style={styles.markInputWrap}>
                 <Text style={styles.markLabel} numberOfLines={2}>
-                  {subject.label} (FM {subject.fullMarks})
+                  {subject.label}
                 </Text>
                 {subject.theoryMarks > 0 && (
                   <TextInput
@@ -671,8 +635,8 @@ const resultSubjects = useMemo(
                       setMarks((prev) => ({
                         ...prev,
                         [subject.key]: {
-                          ...prev[subject.key],
                           theory: value.replace(/[^0-9.]/g, ""),
+                          practical: prev[subject.key]?.practical ?? "",
                         },
                       }))
                     }
@@ -690,7 +654,7 @@ const resultSubjects = useMemo(
                       setMarks((prev) => ({
                         ...prev,
                         [subject.key]: {
-                          ...prev[subject.key],
+                          theory: prev[subject.key]?.theory ?? "",
                           practical: value.replace(/[^0-9.]/g, ""),
                         },
                       }))
@@ -776,7 +740,7 @@ const resultSubjects = useMemo(
                     >
                       <Text
                         style={[
-                          styles.td,
+                          styles.td, 
                           styles.colRank,
                           styles.tdRank,
                           isDarkMode && { color: "#94a3b8" },

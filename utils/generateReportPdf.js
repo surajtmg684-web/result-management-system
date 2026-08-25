@@ -1,13 +1,16 @@
 import * as Print from "expo-print";
 import * as Sharing from "expo-sharing";
 import { Platform } from "react-native";
-import { getDivisionResult, getGradeFromMark, getGradeInfo } from "../constants/grading";
 
 const PAGE_WIDTH = 595;
 const PAGE_HEIGHT = 842;
 
+// लोगोका Direct Links
+const NEPAL_EMBLEM_URL = "https://cdn.phototourl.com/free/2026-08-24-cd66f786-f2ce-4457-ba1d-cf7d391f7bd3.webp";
+const SCHOOL_LOGO_URL = "https://cdn.phototourl.com/free/2026-08-24-8d8c8e08-9d56-4328-b094-3152ff37a1b3.png"; // Saraswati Niketan Logo Direct Link
+
 function escapeHtml(text) {
-  return String(text)
+  return String(text || "")
     .replace(/&/g, "&amp;")
     .replace(/</g, "&lt;")
     .replace(/>/g, "&gt;")
@@ -27,55 +30,73 @@ function formatIssueDate(date) {
   return `${day} ${month}, ${year}`;
 }
 
-function buildWatermarkHtml() {
-  const text = "OFFICE OF THE CONTROLLER OF EXAMINATIONS &nbsp;&nbsp; ";
-  return Array.from({ length: 40 }, () => text).join("");
-}
-
-function getPassMark(fullMarks) {
-  return Math.ceil(fullMarks * 0.32);
+function getGradeFromPercentage(pct) {
+  if (pct >= 90) return { grade: "A+", gp: 4.0 };
+  if (pct >= 80) return { grade: "A", gp: 3.6 };
+  if (pct >= 70) return { grade: "B+", gp: 3.2 };
+  if (pct >= 60) return { grade: "B", gp: 2.8 };
+  if (pct >= 50) return { grade: "C+", gp: 2.4 };
+  if (pct >= 40) return { grade: "C", gp: 2.0 };
+  if (pct >= 35) return { grade: "D", gp: 1.6 };
+  return { grade: "NG", gp: 0.0 };
 }
 
 function buildMarksheetHtml(student, roll) {
   const name = escapeHtml(student.name);
   const dob = escapeHtml(student.dob || "—");
-  const school = escapeHtml(student.school || "—");
+  const school = escapeHtml(student.school || "SARASWATI NIKETAN SECONDARY SCHOOL");
   const symbolNo = escapeHtml(student.symbolNo || "—");
   const examYear = student.examYear || new Date().getFullYear();
   const issueDate = formatIssueDate(new Date());
-  const srNo = String(student.id).slice(-11).padStart(11, "0");
-  const rollNo = roll != null ? padSerial(roll) : "—";
-  const gradeInfo = getGradeInfo(student.grade);
-  const gradeText = escapeHtml(`${student.grade} (${gradeInfo.label})`);
-  const resultText = escapeHtml(getDivisionResult(student.grade));
+  const rollNo = roll != null ? padSerial(roll) : (student.rollNo ? padSerial(student.rollNo) : "—");
+  const classLevel = student.classLevel || "IX";
 
   const subjects = student.subjects || [];
-  const totalFullMarks = student.totalFullMarks || subjects.reduce((s, sub) => s + sub.fullMarks, 0);
+  let subjectRows = "";
+  let totalGP = 0;
+  let subjectCount = 0;
 
-  const subjectRows = subjects.map((sub, index) => {
-    const mark = student.marks[sub.key];
-    const theory = mark?.theory ?? 0;
-    const practical = mark?.practical ?? 0;
-    const total = mark?.total ?? (theory + practical);
-    const fullMarks = sub.fullMarks || 100;
-    const passMark = getPassMark(fullMarks);
-    const label = sub.slcLabel || sub.label.toUpperCase();
-    const subjectGrade =
-      student.subjectGrades?.[sub.key] ??
-      getGradeFromMark((total / fullMarks) * 100);
-    return `
+  subjects.forEach((sub) => {
+    const mark = student.marks?.[sub.key] || { theory: 0, practical: 0 };
+    const theoryObtained = Number(mark.theory ?? 0);
+    const practicalObtained = Number(mark.practical ?? 0);
+
+    const thMax = sub.theoryMarks || 75;
+    const prMax = sub.practicalMarks || 25;
+
+    const thPct = thMax > 0 ? (theoryObtained / thMax) * 100 : 0;
+    const prPct = prMax > 0 ? (practicalObtained / prMax) * 100 : 0;
+
+    const thGrade = getGradeFromPercentage(thPct);
+    const prGrade = getGradeFromPercentage(prPct);
+
+    const totalObtained = theoryObtained + practicalObtained;
+    const totalMax = thMax + prMax;
+    const combinedPct = totalMax > 0 ? (totalObtained / totalMax) * 100 : 0;
+
+    const isPass = (thMax === 0 || thPct >= 35) && (prMax === 0 || prPct >= 40);
+    const finalGradeObj = isPass ? getGradeFromPercentage(combinedPct) : { grade: "NG", gp: 0.0 };
+
+    totalGP += finalGradeObj.gp;
+    subjectCount += 1;
+
+    const subName = (sub.slcLabel || sub.label || "").toUpperCase();
+
+    subjectRows += `
       <tr>
-        <td class="c">${padSerial(index + 1)}.</td>
-        <td class="l">${label}</td>
-        <td class="c">${fullMarks}</td>
-        <td class="c">${passMark}</td>
-        <td class="c">${sub.theoryMarks > 0 ? theory : "—"}</td>
-        <td class="c">${sub.practicalMarks > 0 ? practical : "—"}</td>
-        <td class="c"><b>${total}</b></td>
-        <td class="c">—</td>
-        <td class="c"><b>${subjectGrade}</b></td>
+        <td class="l">${subName} (TH)</td>
+        <td class="c">${thGrade.grade}</td>
+        <td class="c">${thGrade.gp.toFixed(1)}</td>
+        <td class="c" rowspan="2" style="vertical-align: middle; font-weight: bold; font-size:11px;">${finalGradeObj.grade}</td>
+      </tr>
+      <tr>
+        <td class="l">${subName} (IN)</td>
+        <td class="c">${prGrade.grade}</td>
+        <td class="c">${prGrade.gp.toFixed(1)}</td>
       </tr>`;
-  }).join("");
+  });
+
+  const overallGPA = subjectCount > 0 ? (totalGP / subjectCount).toFixed(2) : "0.00";
 
   return `<!DOCTYPE html>
 <html>
@@ -92,7 +113,7 @@ html, body {
   max-height: ${PAGE_HEIGHT}px;
   overflow: hidden;
   background: #fff;
-  font-family: "Times New Roman", Times, serif;
+  font-family: Arial, sans-serif;
   color: #111;
   -webkit-print-color-adjust: exact;
   print-color-adjust: exact;
@@ -104,208 +125,127 @@ html, body {
   position: relative;
   overflow: hidden;
 }
-.watermark {
-  position: absolute;
-  left: -30px;
-  top: -30px;
-  width: 700px;
-  height: 900px;
-  font-size: 11px;
-  font-weight: bold;
-  color: #999;
-  opacity: 0.07;
-  transform: rotate(-28deg);
-  line-height: 2.2;
-  overflow: hidden;
-  z-index: 0;
-}
 .frame {
   position: relative;
   z-index: 1;
-  border: 2px solid #1e4fae;
+  border: 2px solid #000;
   padding: 10px 12px;
   height: ${PAGE_HEIGHT - 24}px;
   background: #fff;
+  display: flex;
+  flex-direction: column;
+  justify-content: space-between;
 }
-.blue { color: #1e4fae; font-weight: bold; }
-.c { text-align: center; }
+.header-table { width: 100%; border-collapse: collapse; margin-bottom: 6px; }
+.header-table td { vertical-align: middle; }
+.school-name { font-size: 13px; font-weight: bold; text-align: center; text-transform: uppercase; }
+.school-address { font-size: 9.5px; text-align: center; font-weight: bold; }
+.grade-title { font-size: 10.5px; text-align: center; font-weight: bold; margin-top: 2px; }
+.sheet-title { font-size: 12px; text-align: center; font-weight: bold; margin-top: 4px; letter-spacing: 1px; }
+.logo-img { width: 55px; height: 55px; object-fit: contain; }
+
+.info { font-size: 9.5px; line-height: 1.7; margin-bottom: 6px; font-weight: bold; }
+.info u { font-weight: bold; margin: 0 2px; }
+
+.marks { width: 100%; border-collapse: collapse; font-size: 9.5px; margin-bottom: 6px; }
+.marks th, .marks td { border: 1px solid #000; padding: 3px 5px; }
+.marks th { background: #f2f2f2; font-weight: bold; text-align: center; }
 .l { text-align: left; }
-.title-main {
-  font-size: 22px;
-  color: #1e4fae;
-  font-style: italic;
-  text-align: center;
-  margin: 6px 0 2px;
-}
-.title-box {
-  text-align: center;
-  margin-bottom: 10px;
-}
-.title-box span {
-  display: inline-block;
-  border: 2px solid #111;
-  padding: 2px 16px;
-  font-size: 14px;
-  font-weight: bold;
-  letter-spacing: 1px;
-}
-.info {
-  font-size: 11px;
-  line-height: 1.85;
-  margin-bottom: 8px;
-}
-.info u { font-weight: bold; }
-.marks {
-  width: 100%;
-  border-collapse: collapse;
-  font-size: 9px;
-  margin-bottom: 6px;
-}
-.marks th, .marks td {
-  border: 1px solid #111;
-  padding: 4px 3px;
-  vertical-align: middle;
-}
-.marks th { background: #f5f8ff; font-weight: bold; }
-.division {
-  border-collapse: collapse;
-  font-size: 8px;
-  width: 170px;
-}
-.division th, .division td {
-  border: 1px solid #111;
-  padding: 3px 5px;
-}
-.division th { background: #f5f8ff; text-align: left; }
-.division td { text-align: center; font-weight: bold; }
-.result { font-size: 10px; vertical-align: top; padding-left: 8px; }
-.result td { padding: 4px 0; }
-.arrow { font-size: 18px; padding-right: 4px; }
-.legend {
-  font-size: 7.5px;
-  line-height: 1.4;
-  margin-top: 8px;
-  border-top: 1px solid #ccc;
-  padding-top: 5px;
-}
-.footer { font-size: 9px; margin-top: 12px; }
-.sig {
-  font-family: cursive;
-  font-size: 18px;
-  color: #1a1a8c;
-  text-align: center;
-}
-.controller {
-  font-weight: bold;
-  border-top: 1px solid #111;
-  text-align: center;
-  padding-top: 2px;
-  margin-top: 2px;
-}
+.c { text-align: center; }
+
+.gpa-row { font-weight: bold; font-size: 10.5px; background: #fafafa; }
+
+.legend { width: 100%; border-collapse: collapse; font-size: 7.5px; margin-top: 4px; }
+.legend th, .legend td { border: 1px solid #000; padding: 2px 4px; text-align: left; }
+.legend th { background: #f2f2f2; text-align: center; }
+
+.footer { width: 100%; font-size: 9px; font-weight: bold; margin-top: 10px; }
+.sig { text-align: center; border-top: 1px solid #000; padding-top: 2px; width: 110px; }
 </style>
 </head>
 <body>
 <div class="page">
-  <div class="watermark">${buildWatermarkHtml()}</div>
   <div class="frame">
-    <table width="100%" cellpadding="0" cellspacing="0">
-      <tr>
-        <td width="60" valign="top">
-          <div style="width:54px;height:54px;border:1px solid #999;border-radius:50%;text-align:center;font-size:7px;padding-top:14px;" class="blue">NEPAL<br/>EMBLEM</div>
-        </td>
-        <td align="center" valign="top">
-          <div class="blue" style="font-size:13px;">GOVERNMENT OF NEPAL</div>
-          <div class="blue" style="font-size:11px;">MINISTRY OF EDUCATION</div>
-          <div class="blue" style="font-size:11px;">OFFICE OF THE CONTROLLER OF EXAMINATIONS</div>
-        </td>
-        <td width="100" valign="top" align="right" style="font-size:10px;font-weight:bold;">Sr No: ${srNo}</td>
-      </tr>
-    </table>
-
-    <div class="title-main">School Leaving Certificate</div>
-    <div class="title-box"><span>MARK-SHEET</span></div>
-
-    <div class="info">
-      THE MARKS SECURED BY <u>${name}</u><br/>
-      DATE OF BIRTH <u>(${dob})</u>&nbsp;&nbsp;&nbsp;CLASS <u>${student.classLevel || "—"}</u><br/>
-      ROLL <u>${rollNo}</u>&nbsp;&nbsp;&nbsp;SYMBOL NO. <u>${symbolNo}</u><br/>
-      OF <u>${school}</u><br/>
-      IN THE ANNUAL EXAMINATION OF <u>(${examYear} AD)</u> ARE GIVEN BELOW:
-    </div>
-
-    <table class="marks">
-      <thead>
+    <div>
+      <table class="header-table">
         <tr>
-          <th rowspan="2">SERIAL<br/>NUMBER</th>
-          <th rowspan="2">SUBJECTS</th>
-          <th rowspan="2">FULL<br/>MARKS</th>
-          <th rowspan="2">PASS<br/>MARKS</th>
-          <th colspan="2">OBTAINED MARKS</th>
-          <th rowspan="2">TOTAL</th>
-          <th rowspan="2">GRACE<br/>MARK</th>
-          <th rowspan="2">REMARKS</th>
+          <td width="60" align="left">
+            <img src="${NEPAL_EMBLEM_URL}" class="logo-img" alt="Nepal Emblem"/>
+          </td>
+          <td align="center">
+            <div class="school-name">${school}</div>
+            <div class="school-address">KATHMANDU METROPOLITAN CITY-12, KATHMANDU</div>
+            <div class="grade-title">GRADE ${classLevel}</div>
+            <div class="sheet-title">GRADE SHEET</div>
+          </td>
+          <td width="60" align="right">
+            <img src="${SCHOOL_LOGO_URL}" class="logo-img" alt="School Logo"/>
+          </td>
         </tr>
-        <tr>
-          <th>TH</th>
-          <th>PR</th>
-        </tr>
-      </thead>
-      <tbody>${subjectRows}</tbody>
-    </table>
+      </table>
 
-    <table width="100%" cellpadding="0" cellspacing="0">
-      <tr>
-        <td width="175" valign="top">
-          <table class="division">
-            <tr><th>FULL MARKS</th><td>${totalFullMarks}</td></tr>
-            <tr><th>1ST DIV WITH DISTN</th><td>${Math.round(totalFullMarks * 0.8)}</td></tr>
-            <tr><th>1ST DIV</th><td>${Math.round(totalFullMarks * 0.6)}</td></tr>
-            <tr><th>2ND DIV</th><td>${Math.round(totalFullMarks * 0.45)}</td></tr>
-            <tr><th>3RD DIV</th><td>${Math.round(totalFullMarks * 0.32)}</td></tr>
-          </table>
-        </td>
-        <td class="result">
-          <table width="100%">
-            <tr>
-              <td width="24" class="arrow">➤</td>
-              <td width="90"><b>GRAND TOTAL</b></td>
-              <td style="border-bottom:1px solid #111;font-weight:bold;font-size:12px;">${student.total}</td>
-            </tr>
-            <tr>
-              <td class="arrow">➤</td>
-              <td><b>GRADE</b></td>
-              <td style="border-bottom:1px solid #111;font-weight:bold;font-size:12px;color:${gradeInfo.color};">${gradeText}</td>
-            </tr>
-            <tr>
-              <td class="arrow">➤</td>
-              <td><b>RESULT</b></td>
-              <td style="border-bottom:1px solid #111;font-weight:bold;font-size:11px;">${resultText}</td>
-            </tr>
-          </table>
-        </td>
-      </tr>
-    </table>
+      <div class="info">
+        THE GRADE(S) SECURED BY <u>${name}</u><br/>
+        DATE OF BIRTH <u>${dob}</u>&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;ROLL NO. <u>${rollNo}</u>&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;SYMBOL NO. <u>${symbolNo}</u><br/>
+        IN THE ANNUAL EXAMINATION OF YEAR <u>${examYear}</u> ARE GIVEN BELOW:
+      </div>
 
-    <div class="legend">
-      1. # Means subject(s) appeared in the supplementary examination.&nbsp;
-      2. F and an asterisk(*) - Fail.&nbsp;
-      3. A - Absent.&nbsp;
-      4. T - Theory.&nbsp;
-      5. P - Practical.&nbsp;
-      6. TH - Theory.&nbsp;
-      7. PR - Practical.
+      <table class="marks">
+        <thead>
+          <tr>
+            <th>SUBJECTS</th>
+            <th>GRADE</th>
+            <th>GRADE POINT (GP)</th>
+            <th>FINAL GRADE</th>
+          </tr>
+        </thead>
+        <tbody>
+          ${subjectRows}
+          <tr class="gpa-row">
+            <td colspan="3" class="l">GRADE POINT AVERAGE (GPA)</td>
+            <td class="c">${overallGPA}</td>
+          </tr>
+        </tbody>
+      </table>
+
+      <div style="font-size: 7.5px; line-height: 1.3; margin-bottom: 4px;">
+        1. TH: THEORY (FINAL/EXTERNAL) &nbsp;&nbsp; 2. IN: INTERNAL / PRACTICAL
+      </div>
+
+      <div style="font-weight: bold; font-size: 8.5px; margin-top: 4px; margin-bottom: 2px;">DETAILS OF GRADE SHEET</div>
+      <table class="legend">
+        <thead>
+          <tr>
+            <th>S.N.</th>
+            <th>ACHIEVEMENT IN PERCENT</th>
+            <th>GRADE</th>
+            <th>DESCRIPTION</th>
+            <th>GRADE POINT</th>
+          </tr>
+        </thead>
+        <tbody>
+          <tr><td class="c">1</td><td>90 TO 100</td><td class="c">A+</td><td>OUTSTANDING</td><td class="c">4.0</td></tr>
+          <tr><td class="c">2</td><td>80 TO BELOW 90</td><td class="c">A</td><td>EXCELLENT</td><td class="c">3.6</td></tr>
+          <tr><td class="c">3</td><td>70 TO BELOW 80</td><td class="c">B+</td><td>VERY GOOD</td><td class="c">3.2</td></tr>
+          <tr><td class="c">4</td><td>60 TO BELOW 70</td><td class="c">B</td><td>GOOD</td><td class="c">2.8</td></tr>
+          <tr><td class="c">5</td><td>50 TO BELOW 60</td><td class="c">C+</td><td>SATISFACTORY</td><td class="c">2.4</td></tr>
+          <tr><td class="c">6</td><td>40 TO BELOW 50</td><td class="c">C</td><td>ACCEPTABLE</td><td class="c">2.0</td></tr>
+          <tr><td class="c">7</td><td>35 TO BELOW 40</td><td class="c">D</td><td>BASIC</td><td class="c">1.6</td></tr>
+          <tr><td class="c">8</td><td>0 TO BELOW 35</td><td class="c">NG</td><td>NOT GRADED</td><td class="c">0.0</td></tr>
+        </tbody>
+      </table>
     </div>
 
     <table class="footer" width="100%">
       <tr>
-        <td valign="bottom">
-          CHECKED BY ___________________<br/>
-          SANOTHIMI, BHAKTAPUR, NEPAL<br/>
-          DATE OF ISSUE: ${issueDate} 
+        <td valign="bottom" align="left">
+          DATE OF ISSUE: ${issueDate}
         </td>
-        <td width="130" valign="bottom">
-          <div class="sig">Gov of nepal</div>
-          <div class="controller">CONTROLLER</div>
+        <td valign="bottom" align="center" width="120">
+          <div class="sig">CLASS TEACHER</div>
+        </td>
+        <td valign="bottom" align="right" width="120">
+          <div class="sig">HEAD TEACHER</div>
         </td>
       </tr>
     </table>
@@ -382,8 +322,8 @@ async function sharePdf(html, dialogTitle) {
 
 export async function generateAndShareStudentPdf(student, roll) {
   const html = buildMarksheetHtml(student, roll);
-  const safeName = student.name.replace(/[^\w\s-]/g, "").trim() || "Student";
-  await sharePdf(html, `${safeName} — SLC Marksheet`);
+  const safeName = (student.name || "Student").replace(/[^\w\s-]/g, "").trim() || "Student";
+  await sharePdf(html, `${safeName} — Grade Sheet`);
 }
 
 export function isWebPdfPrint() {
